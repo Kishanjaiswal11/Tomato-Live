@@ -1,0 +1,53 @@
+x-backend: &backend
+  image: tomato-live-backend:local
+  build: .
+  environment: &store-env
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: 5432
+    POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    DISPATCH_RADIUS_KM: ${DISPATCH_RADIUS_KM:-5}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "2"
+
+services:
+  api:
+    <<: *backend
+    environment:
+      <<: *store-env
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-60}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET}
+      ENABLE_EVAL_ACTORS: ${ENABLE_EVAL_ACTORS:-false}
+      ETA_SPEED_KMH: ${ETA_SPEED_KMH:-20}
+      DELAY_STAGE_MINUTES: ${DELAY_STAGE_MINUTES:-15}
+      SUPPORT_PER_MINUTE: ${SUPPORT_PER_MINUTE:-20}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=8)"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+  worker:
+    <<: *backend
+    command: ["python", "-m", "celery", "-A", "app.tasks:celery", "worker", "--pool=threads", "--concurrency=2", "--loglevel=WARNING", "--without-gossip", "--without-mingle"]
+    mem_limit: 256m
+  beat:
+    <<: *backend
+    command: ["python", "-m", "celery", "-A", "app.tasks:celery", "beat", "--schedule=/tmp/celerybeat-schedule", "--loglevel=WARNING"]
+    mem_limit: 192m
