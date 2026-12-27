@@ -87,13 +87,13 @@ This enables the live race tests and simulates 200 orders with 100 moving riders
 
 Order management, signed payments, dispatch, tracking and customer support are implemented locally. `POST /api/support/ask` uses a local classifier to select `get_order_status` or `explain_delay` and reads the customer's order data. Support requests are rate limited. Route batching and surge-aware dispatch are not implemented.
 
-[Local test results](VERIFICATION.md) are available. Public deployment remains pending.
+[Live API](https://tomato-live-api-fizh.onrender.com) · [Swagger UI](https://tomato-live-api-fizh.onrender.com/docs) · [Readiness](https://tomato-live-api-fizh.onrender.com/health/ready) · [Local test results](VERIFICATION.md)
 
 ## Render evaluation setup
 
 [render.yaml](render.yaml) runs migrations, FastAPI, a Celery worker and Beat on one free web instance backed by private Render Key Value. All three processes pause when the instance sleeps. Use synthetic data only. This profile enables the public `POST /api/eval/actors` endpoint.
 
-1. On an existing Render Postgres instance in Singapore, use the external host, existing database name and owner username from **Info → Connections**. Run this once from the project root. Enter the existing owner's password first, then choose a separate password for `tomato_live_app` when prompted.
+1. On an existing Render Postgres instance in Singapore, use the external host, existing database name and owner username from **Info → Connections**. Enter the existing owner's password at each `Password:` prompt, including on reconnect. Choose a new password only when prompted for `tomato_live_app`. If the reconnect failed after `CREATE DATABASE`, run the command again with `tomato_live` as the existing database.
 
    ```powershell
    psql -X -W -h (Read-Host "External host") -U (Read-Host "Owner username") -d "dbname=$(Read-Host 'Existing database') sslmode=require" -f scripts/render_db.sql

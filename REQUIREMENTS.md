@@ -46,7 +46,7 @@ Paths use the brief's parameter notation. FastAPI will expose equivalent OpenAPI
 | [x] | Local evaluator-scale workload | Simulator via real HTTP and Celery | Order, offer and history audit | 300 completed, zero double assignments or capacity violations |
 | [ ] | Evaluator workload of 100 riders and 300 orders in 2 minutes | Exercise API, queue, workers and live stores | Record assignments, capacity, duplicates, errors and latency, require zero double assignment and no overload |
 | [ ] | Engineering tests, deployment and documentation | Run automated suite and live smoke checks | Record versions and results, verify hooks and docs remotely |
-| [ ] | Public GitHub repo created after unlock, 21 Dec 12 AM | Verify repository creation timestamp and public visibility | Check unauthenticated access and full history for secrets before publication |
+| [x] | Public GitHub repo created after unlock, 21 Dec 12 AM | Public repository created 27 Dec 2026, 21:03 IST | Anonymous access verified. No private env files or exact matches for the five configured secret values across three commits. |
 | [ ] | Live working URL without operator until 31 Jan | Host API, worker, data stores and AI access independently of laptop | Incognito smoke test, monitor availability through required date |
 | [ ] | README.md and .env.example | Setup, test logins, feature status, AI usage log, tracking instructions | Fresh clone setup and test login without committing secrets |
 | [x] | Local documentation | README.md, ARCHITECTURE.md, .env.example and SUBMISSION.md | Reviewed against local build |
@@ -87,4 +87,6 @@ See ARCHITECTURE.md for local policies, including explicit restaurant acceptance
 
 27 Dec 2026. The local review passed 36 tests on isolated PostgreSQL and Redis, including the live API, worker, SSE and evaluator profile. All 300 orders completed in 111.1 seconds and 200 in 73 seconds. Docker image build and configuration checks passed. The subsequent Docker runtime check verified all five services, database readiness and scheduled dispatch activity. Public activation, independent evaluation, uptime and submission are outstanding.
 
-See [local verification](VERIFICATION.md) for commands, environment, measured results and remaining external checks. Checked rows describe local behavior only. The Git repository was initialized locally and has no remote. Never store credentials, customer tokens or signed webhook examples in the repository.
+27 Dec 2026, 23:02 IST. The [public repository](https://github.com/Kishanjaiswal11/Tomato-Live), README and ARCHITECTURE.md were readable without authentication. The [deployed API](https://tomato-live-api-fizh.onrender.com), Swagger and readiness endpoints returned HTTP 200. Readiness reported both PostgreSQL and Redis available. This check does not establish live load performance or continued availability through 31 January.
+
+See [local verification](VERIFICATION.md) for local measurements. Never store credentials, customer tokens or signed webhook examples in the repository.
