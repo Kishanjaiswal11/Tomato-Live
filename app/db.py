@@ -1,6 +1,6 @@
 import logging
 
-from redis import Redis
+from redis import BlockingConnectionPool, Redis
 from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from redis.retry import Retry
@@ -27,22 +27,23 @@ class Connections:
     def __init__(self, settings: WorkerSettings) -> None:
         self.engine = create_engine(
             database_url(settings),
-            pool_size=4,
+            pool_size=settings.postgres_pool_size,
             max_overflow=2,
             pool_timeout=2,
             pool_pre_ping=True,
             hide_parameters=True,
             connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
         )
-        self.redis = Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            password=settings.redis_password.get_secret_value(),
+        # Briefly queue bursts of rider pings instead of immediately failing at the pool limit.
+        pool = BlockingConnectionPool.from_url(
+            settings.redis_url(0),
+            timeout=2,
             socket_timeout=2,
             socket_connect_timeout=2,
             retry=Retry(NoBackoff(), 0),
             max_connections=10,
         )
+        self.redis = Redis.from_pool(pool)
 
     def check(self) -> dict[str, bool]:
         checks = {"postgres": False, "redis": False}

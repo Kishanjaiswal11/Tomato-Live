@@ -1,143 +1,102 @@
 # Tomato Live
 
-Local food-delivery backend with JWT roles, paid order transitions, Celery dispatch, Redis GEO, SSE tracking and model-selected support tools. Publication is pending. See [architecture](ARCHITECTURE.md), [checks](VERIFICATION.md), [assessment checklist](REQUIREMENTS.md) and [submission](SUBMISSION.md).
+Tomato Live is a FastAPI backend for food delivery. When a restaurant marks an order ready, a Celery worker offers it to the nearest available rider. The rider has 30 seconds to accept before dispatch tries the next rider. Customers can follow the delivery and ETA over Server-Sent Events (SSE).
 
-## Feature status
+PostgreSQL stores orders, payments and assignments. Redis handles rider locations and the Celery queue. See [Architecture](ARCHITECTURE.md) for the state machine and how concurrent assignments are handled.
 
-| Scope | Status |
-|---|---|
-| M1-M7 | Local implementation, including two model-selected support tools |
-| G1 and G2 | PostgreSQL race tests and a 100-rider simulator |
-| Bonus | Redis rate limiting for support. Route batching and surge-aware dispatch are omitted. |
-| Publication | Public repository, hosting, live checks and submission are pending |
+## Run locally
 
-## Run the full stack with Docker
-
-From the project root with Docker Desktop and Python 3.13, generate credentials once on a fresh checkout. Keep .env private. Skip generation if .env exists. The repository contains a blank .env.example template.
+Start Docker Desktop with Linux containers. Run these commands in PowerShell from the project root with Python 3.13 installed. Skip the first command if you already have `.env`.
 
 ```powershell
 python scripts/init_env.py
 docker compose -f compose.yaml -f compose.backend.yaml build api
 docker compose -f compose.yaml -f compose.backend.yaml run --rm api python -m alembic upgrade head
-docker compose -f compose.yaml -f compose.backend.yaml up -d --no-build --wait
+docker compose -f compose.yaml -f compose.backend.yaml up -d --wait
 ```
 
-The same image runs all three processes. For ongoing work rebuild after edits and rerun migrations before startup. The API binds to localhost port 8000. Use API_PORT=8011 in the environment if a separate local server already holds 8000. Check [Swagger](http://127.0.0.1:8000/docs) and /health/ready. PostgreSQL uses host port 5433 and Redis 6380. Stop with `docker compose -f compose.yaml -f compose.backend.yaml down` to preserve named volumes. Deployment requires a public reverse proxy with TLS, SSE buffering disabled, persistent storage and separately managed secrets. The local Compose setup alone does not give you a public URL.
+Open [Swagger UI](http://127.0.0.1:8000/docs). [Readiness](http://127.0.0.1:8000/health/ready) should return `{"postgres":true,"redis":true}`.
 
-## Alternative Windows development setup
+The setup script generates local secrets from [.env.example](.env.example). Keep `.env` private. PostgreSQL listens on host port `5433` and Redis on `6380`.
 
-Use Python 3.13 and Docker Desktop running Linux containers. Run these commands in PowerShell from the directory containing `compose.yaml`. Skip the first two commands if the environment is already installed.
+For daily use, repeat the last command. Add `--build` after code changes. To stop the stack, run `docker compose -f compose.yaml -f compose.backend.yaml stop`.
+
+## Test logins
+
+There are no default passwords. In Swagger, create a customer with `POST /api/auth/register` and log in with the same JSON at `POST /api/auth/login`. Use a password of 12–128 characters. Paste just the `access_token` into **Authorize**, then check `GET /api/auth/me`.
+
+Create other roles from a trusted terminal. Each command prompts for a password.
+
+```powershell
+docker compose -f compose.yaml -f compose.backend.yaml exec api python -m app.create_user restaurant kitchen01 --lat 12.97 --lng 77.59
+docker compose -f compose.yaml -f compose.backend.yaml exec api python -m app.create_user rider courier01 --capacity 2
+docker compose -f compose.yaml -f compose.backend.yaml exec api python -m app.create_user admin operator01
+```
+
+## Try an order
+
+1. As the customer, call `POST /api/orders` with a unique `Idempotency-Key` header. Replace the restaurant ID below. The total is in minor currency units.
+
+   ```json
+   {"restaurant_id":"<restaurant-uuid>","total":500,"delivery":{"lat":12.98,"lng":77.60}}
+   ```
+
+2. To simulate payment, install the Python dependencies below and run `python scripts/sign_payment.py <order-uuid> 500`. Send the printed JSON unchanged with the printed `X-Signature` header to `POST /api/payments/webhook` within five minutes.
+3. As the rider, send `{"lat":12.97,"lng":77.59}` to `POST /api/riders/{id}/location` every five seconds. Riders go offline after 60 seconds of silence.
+4. As the restaurant, send `{"status":"ACCEPTED"}` and then `{"status":"READY"}` to `POST /api/orders/{id}/status`.
+5. As the rider, check `GET /api/riders/{id}/offers`, then call `POST /api/riders/{id}/offers/{offerId}/accept`. Use the order status endpoint for `PICKED_UP` and `DELIVERED`.
+
+During delivery, the customer can stream updates with their token and order ID.
+
+```powershell
+curl.exe -N -H "Authorization: Bearer <customer-token>" "http://127.0.0.1:8000/api/orders/<order-uuid>/track"
+```
+
+## Development and tests
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[test]"
-```
-
-On a fresh checkout run `python scripts/init_env.py` once if .env is missing. The generator refuses to overwrite an existing file. Keep the database password for as long as the volume exists. The two startup options share the same database.
-
-## Run locally with FastAPI CLI
-
-```powershell
 .\.venv\Scripts\Activate.ps1
-docker compose -f compose.yaml -f compose.backend.yaml up -d --wait postgres redis
-alembic upgrade head
-docker compose -f compose.yaml -f compose.backend.yaml build worker
-docker compose -f compose.yaml -f compose.backend.yaml up -d --no-build worker beat
-fastapi dev
+python -m pip install -e ".[test]"
+python -m pytest -q
 ```
 
-Once the services and migrations are current, daily API startup is just `fastapi dev` inside the activated environment. Run one API process. Skip the last command if it is already running. Use [Swagger](http://127.0.0.1:8000/docs) or open a second terminal.
-Run migrations before first use and on schema changes. If script activation is blocked, invoke `.\.venv\Scripts\alembic.exe upgrade head` and `.\.venv\Scripts\fastapi.exe dev` directly.
+The default suite uses local PostgreSQL and Redis. To run without either service, use `python -m pytest -m "not integration"`. For API auto-reload, stop just the Docker API with `docker compose -f compose.yaml -f compose.backend.yaml stop api`, then run `fastapi dev`.
+
+### Dispatch simulator
+
+Use a separate PowerShell window with the virtual environment activated. The following commands create a separate Compose project and write test orders to its own database.
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/
-Invoke-RestMethod http://127.0.0.1:8000/health
-Invoke-RestMethod http://127.0.0.1:8000/health/ready
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m pytest -q
+$env:COMPOSE_PROJECT_NAME = "tomato-tests"
+$env:API_PORT = "8011"
+$env:POSTGRES_PORT = "5443"
+$env:REDIS_PORT = "6390"
+$env:ENABLE_EVAL_ACTORS = "true"
+$env:TOMATO_LIVE_TEST_URL = "http://127.0.0.1:8011"
+docker compose -f compose.yaml -f compose.backend.yaml run --rm api python -m alembic upgrade head
+docker compose -f compose.yaml -f compose.backend.yaml up -d --wait
+python -m pytest -q
+python scripts/simulator.py --base $env:TOMATO_LIVE_TEST_URL
+docker compose -f compose.yaml -f compose.backend.yaml down
 ```
 
-The root reports application identity. Liveness returns ok even during a database outage. Readiness returns HTTP 200 when both checks pass, or 503 with the failing service set to false. The default tests use local databases, including intentionally invalid test credentials to exercise failures. These can leave an expected failed login in database logs. Run `python -m pytest -m "not integration"` in the activated environment for the API metadata test alone.
+This enables the live race tests and simulates 200 orders with 100 moving riders. For the larger run, append `--orders 300 --seconds 103` to the simulator command.
 
-## Environment and sensitive configuration
+## Feature status
 
-- Store private values in an ignored .env or the host secret manager. Never commit populated configuration, print expanded Compose configuration or reuse JWT and database keys between deployments.
-- ENABLE_EVAL_ACTORS defaults to false. For the dedicated evaluation deployment only, enable it and set WEBHOOK_SECRET to the exact test value supplied in the brief. Treat this as a public mock provider. Use synthetic accounts and data only.
-- To reproduce the evaluator profile locally, put those two overrides in an ignored .env.evaluation file. Use `docker compose --env-file .env --env-file .env.evaluation -f compose.yaml -f compose.backend.yaml` in place of the base Compose command. Host environment values take precedence. The Python CLI uses .env unless environment variables override it.
-- Only the API receives JWT_SECRET and WEBHOOK_SECRET through Compose. Database ports bind to loopback. The local bootstrap PostgreSQL account has elevated privileges. Use dedicated application and migration roles for public hosting.
+Order management, signed payments, dispatch, tracking and customer support are implemented locally. `POST /api/support/ask` uses a local classifier to select `get_order_status` or `explain_delay` and reads the customer's order data. Support requests are rate limited. Route batching and surge-aware dispatch are not implemented.
 
-## Local test logins and evaluator
+[Local test results](VERIFICATION.md) are available. Public deployment remains pending.
 
-There are no shared passwords or default admins. In Swagger, use POST /api/auth/register to create a customer with a username (3–64 letters, digits, underscores, dots or hyphens) and a private password (12–128 characters). POST the same JSON to /api/auth/login. Copy only the access_token into Authorize and use GET /api/auth/me. Tokens expire after 60 minutes by default. Log in again after expiry.
+## Render evaluation setup
 
-Other password accounts are created in a trusted terminal with the environment activated. Each command prompts privately for a password. Use the same login endpoint afterward.
+[render.yaml](render.yaml) runs migrations, FastAPI, a Celery worker and Beat on one free web instance backed by private Render Key Value. All three processes pause when the instance sleeps. Use synthetic data only. This profile enables the public `POST /api/eval/actors` endpoint.
 
-```powershell
-python -m app.create_user restaurant kitchen01 --lat 12.97 --lng 77.59
-python -m app.create_user rider courier01 --capacity 2
-python -m app.create_user admin operator01
-```
-
-GET /api/users/{user_id} permits self or admin access. POST /api/eval/actors is an intentionally unauthenticated assessment hook. Set ENABLE_EVAL_ACTORS=true in the evaluator environment and restart the API. Leave it false elsewhere. A valid request while disabled returns 404. Each call creates new token-only identities. No admin can be created through the hook.
-
-```json
-{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}
-```
-
-Counts accept 0–1000 per type per call, with a positive integer capacity. The response contains riders (id, token, capacity), restaurants and customers (id, token). Coordinates are seeded within 0.001 degrees of the supplied point on each axis. These records do not establish live availability. Do not send production secrets to the assessment environment.
-
-## End-to-end API walkthrough
-
-Use Authorization Bearer with the corresponding actor's JWT. Paths use the UUID returned by the previous step. The assessment specifies the routes but leaves most order fields open. These are the implemented conventions.
-
-1. A customer sends POST /api/orders with header `Idempotency-Key` and JSON `{"restaurant_id":"<uuid>","total":500,"delivery":{"lat":12.98,"lng":77.60}}`. Use positive integer minor units. Seeded customers may omit delivery to use their starting point. An identical retry returns the same order ID. A changed request under the same key returns 409. GET /api/orders/{id} is scoped to participants or admin.
-2. With the project environment active run `python scripts/sign_payment.py <order-uuid> 500`. POST the exact printed JSON bytes without a newline and the printed X-Signature header to /api/payments/webhook within five minutes. The provider format is `t=<unix seconds>,v1=<hex HMAC-SHA256 of timestamp + period + raw bytes>`. Changing whitespace invalidates the signature. Unpaid acceptance fails. Repeated successful payment events return 409.
-3. The owning restaurant sends `{"status":"ACCEPTED"}`, then `{"status":"READY"}` to POST /api/orders/{id}/status. For cancellation rules see the architecture document.
-4. The rider sends `{"lat":12.97,"lng":77.59}` every five seconds to POST /api/riders/{id}/location. Redis GEO supports latitudes up to about 85.051 degrees. After 60 seconds without a ping a rider is excluded. The worker checks the configured 5 km radius. Check worker and beat logs if no offers appear.
-5. GET /api/riders/{id}/offers returns an offers list containing offer_id and order_id. POST /api/riders/{id}/offers/{offerId}/accept within 30 seconds. The assigned rider posts PICKED_UP then DELIVERED to the status endpoint.
-6. The owning customer can open GET /api/orders/{id}/track using a streaming bearer-authenticated client. Example in PowerShell
-
-```powershell
-curl.exe -N -H "Authorization: Bearer $env:CUSTOMER_TOKEN" "http://127.0.0.1:8000/api/orders/$env:ORDER_ID/track"
-```
-
-Each SSE order event carries order_id, status, rider_id, location and eta_seconds. A null ETA indicates insufficient live data. Reconnect for the latest snapshot.
-
-7. Customers can POST `{"order_id":"<uuid>","question":"Why is it late?"}` or ask where their order is at /api/support/ask. Admins can read GET /api/ops/orders/{id}/delay. The local classifier requires no paid service.
-
-The bonus rate limit permits 20 support requests per customer in a 60-second window by default. SUPPORT_PER_MINUTE controls the quota. HTTP 429 includes Retry-After in seconds. Atomic Redis counters share the quota across processes without affecting location and offer traffic.
-
-## Simulator and integration tests
-
-Use a disposable environment only. The simulator writes actual orders. Run with the same webhook secret, ENABLE_EVAL_ACTORS=true, a running API, Beat and worker. Start on a clean test database to avoid previous riders taking offers.
-
-```powershell
-python scripts/simulator.py
-python scripts/simulator.py --orders 300 --seconds 103
-```
-
-Each run creates 100 moving riders. Allow old riders to age offline for 60 seconds before another run. The default run creates 200 orders. The second targets the evaluation workload. Set TOMATO_LIVE_TEST_URL to the disposable server origin and point POSTGRES_PORT and REDIS_PORT at the matching disposable services for the opt-in live race tests. Run `python -m pytest -q`. Test-only evaluator activation is scoped to test processes.
-
-## Stop and troubleshoot
-
-For a foreground server use Ctrl+C in its terminal. Run `docker compose -f compose.yaml -f compose.backend.yaml down` to stop only this project's infrastructure. Avoid the volume deletion flag unless intentionally erasing local data.
-
-| Symptom | Action |
-|---|---|
-| No configuration file | Run Get-Location and confirm compose.yaml is in the current folder. |
-| Docker API unavailable | Start Docker Desktop, wait for Linux Engine, check docker info. |
-| Missing module | Use the .venv interpreter and rerun the installation command. |
-| Port occupied | Check docker compose ps and the existing API. Change the affected host port in .env if needed and recreate the service, then restart the API. |
-| Readiness 503 | Inspect docker compose logs --tail 30 and check settings. PostgreSQL initializes credentials only on an empty volume. Restore original credentials for an existing volume. |
-| Missing passwords | Generate .env on fresh setup. Never share credentials or commit .env. |
-| Missing users table | Start PostgreSQL and run alembic upgrade head from the project root. |
-| 401 on an authenticated request | Log in again, then set the bearer token in Swagger Authorize. |
-| 409 at registration | The normalized username is taken. Log in or choose another name. |
+1. Create a dedicated Supabase project in Singapore and disable its Data API. Under **Connect**, select **Session pooler** (port 5432, database `postgres`).
+2. In Render, create a Blueprint from this repository. Enter the pooler's `POSTGRES_HOST`, `POSTGRES_USER` and raw database password as `POSTGRES_PASSWORD`. Set `WEBHOOK_SECRET` to the assessment test value. Use that same secret for local signing scripts targeting this deployment.
+3. Verify both resources are free before applying. Check `/health/ready` and `/docs` on the generated URL, then test an order through delivery.
 
 ## AI usage log
 
-27 Dec 2026 — Codex assisted with assessment analysis, local Compose setup, FastAPI readiness endpoints, tests, verification and documentation.
-
-27 Dec 2026 — Codex implemented and tested the first migration, JWT accounts, evaluation actor generation, error handling and FastAPI CLI startup.
-
-27 Dec 2026 — Codex implemented orders, payments, location ingestion, dispatch, SSE, the local intent model and tools, simulator, race tests, Docker packaging, deployment guidance and documentation. The final review added dispatch edge cases, evaluator configuration separation, shared test helpers and cleanup.
+27 Dec 2026 — Codex helped interpret the brief, implemented the API, database migrations, dispatch and tracking, wrote tests and the simulator, and assisted with Docker setup, verification and documentation.

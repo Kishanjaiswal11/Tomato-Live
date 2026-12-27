@@ -1,5 +1,4 @@
 from functools import lru_cache
-from urllib.parse import quote
 
 from celery import Celery
 from redis.exceptions import RedisError
@@ -12,10 +11,7 @@ from app.services import locations
 from app.services.dispatch import dispatch_one
 
 settings = WorkerSettings()
-password = quote(settings.redis_password.get_secret_value(), safe="")
-celery = Celery(
-    "tomato", broker=f"redis://:{password}@{settings.redis_host}:{settings.redis_port}/1"
-)
+celery = Celery("tomato", broker=settings.redis_url(1))
 celery.conf.update(
     task_ignore_result=True,
     worker_prefetch_multiplier=1,

@@ -1,0 +1,43 @@
+# Evaluation only. Use a separate PostgreSQL project with synthetic data.
+services:
+  - type: keyvalue
+    name: tomato-live-queue
+    region: singapore
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+  - type: web
+    name: tomato-live-api
+    runtime: docker
+    region: singapore
+    plan: free
+    dockerCommand: python -m app.render_start
+    healthCheckPath: /health/ready
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_USER
+        sync: false
+      - key: POSTGRES_PASSWORD
+        sync: false
+      - key: POSTGRES_DB
+        value: postgres
+      - key: POSTGRES_PORT
+        value: "5432"
+      - key: POSTGRES_POOL_SIZE
+        value: "10"
+      - key: PGSSLMODE
+        value: require
+      - key: RENDER_REDIS_URL
+        fromService:
+          type: keyvalue
+          name: tomato-live-queue
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: ENABLE_EVAL_ACTORS
+        value: "true"
