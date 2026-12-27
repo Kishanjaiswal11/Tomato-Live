@@ -93,8 +93,13 @@ Order management, signed payments, dispatch, tracking and customer support are i
 
 [render.yaml](render.yaml) runs migrations, FastAPI, a Celery worker and Beat on one free web instance backed by private Render Key Value. All three processes pause when the instance sleeps. Use synthetic data only. This profile enables the public `POST /api/eval/actors` endpoint.
 
-1. Create a dedicated Supabase project in Singapore and disable its Data API. Under **Connect**, select **Session pooler** (port 5432, database `postgres`).
-2. In Render, create a Blueprint from this repository. Enter the pooler's `POSTGRES_HOST`, `POSTGRES_USER` and raw database password as `POSTGRES_PASSWORD`. Set `WEBHOOK_SECRET` to the assessment test value. Use that same secret for local signing scripts targeting this deployment.
+1. On an existing Render Postgres instance in Singapore, use the external host, existing database name and owner username from **Info → Connections**. Run this once from the project root. Enter the existing owner's password first, then choose a separate password for `tomato_live_app` when prompted.
+
+   ```powershell
+   psql -X -W -h (Read-Host "External host") -U (Read-Host "Owner username") -d "dbname=$(Read-Host 'Existing database') sslmode=require" -f scripts/render_db.sql
+   ```
+
+2. Create a Render Blueprint from this repository. Supply the **internal** hostname as `POSTGRES_HOST`, the new login's password as `POSTGRES_PASSWORD`, and the assessment test value as `WEBHOOK_SECRET`. The app migrates only `tomato_live`. The databases share instance capacity and expiry.
 3. Verify both resources are free before applying. Check `/health/ready` and `/docs` on the generated URL, then test an order through delivery.
 
 ## AI usage log

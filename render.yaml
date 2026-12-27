@@ -1,4 +1,4 @@
-# Evaluation only. Use a separate PostgreSQL project with synthetic data.
+# Evaluation only. Provision the separate database with scripts/render_db.sql first.
 services:
   - type: keyvalue
     name: tomato-live-queue
@@ -19,11 +19,11 @@ services:
       - key: POSTGRES_HOST
         sync: false
       - key: POSTGRES_USER
-        sync: false
+        value: tomato_live_app
       - key: POSTGRES_PASSWORD
         sync: false
       - key: POSTGRES_DB
-        value: postgres
+        value: tomato_live
       - key: POSTGRES_PORT
         value: "5432"
       - key: POSTGRES_POOL_SIZE
